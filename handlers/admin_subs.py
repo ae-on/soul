@@ -134,6 +134,9 @@ async def teacher_sell_client_manage(update: Update, context: ContextTypes.DEFAU
         return ConversationHandler.END
     query = update.callback_query
     user_id = _extract_int(query.data, "teacher_sell_manage_")
+    if user_id is None:
+        # Из списка группы: teacher_sell_{user_id}
+        user_id = _extract_int(query.data, "teacher_sell_")
     user = User.get_by_id(user_id)
     if not user:
         await safe_answer(query, "Клиент не найден", show_alert=True)

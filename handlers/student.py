@@ -118,15 +118,21 @@ from handlers.helpers import (
     safe_answer,
 )
 from handlers.teacher import (
-    handle_teacher_mark,
-    show_teacher_class,
     show_teacher_client_manage,
     show_teacher_clients,
     show_teacher_panel,
-    show_teacher_today,
     show_teacher_week,
 )
+from handlers.teacher_today import (
+    show_teacher_class,
+    show_teacher_today,
+    teacher_mark,
+    teacher_postpay,
+    teacher_unmark,
+    teacher_unmark_confirm,
+)
 from services.sales import PAYMENT_METHOD_LABELS
+from services.visits import mark_visit
 from rag_agent import ask
 
 # Подавляем предупреждение PTBUserWarning от ConversationHandler
@@ -1492,6 +1498,22 @@ def _hours_until_event(row: Optional[dict]) -> Optional[float]:
     return (event_dt - datetime.now()).total_seconds() / 3600
 
 
+def _can_self_checkin(booking: dict) -> bool:
+    """
+    Можно ли отметиться самому: занятие сегодня, есть активная запись,
+    сейчас в окне [start-15мин, start+2ч].
+    """
+    if booking.get("status") not in ("registered", "confirmed"):
+        return False
+    event_dt = _event_datetime(booking)
+    if not event_dt:
+        return False
+    if event_dt.date() != date.today():
+        return False
+    delta_min = (datetime.now() - event_dt).total_seconds() / 60
+    return -15 <= delta_min <= 120
+
+
 def _event_button_state(
     context: ContextTypes.DEFAULT_TYPE, user_id: Optional[int], ev: dict
 ) -> tuple[str, str]:
@@ -1947,6 +1969,16 @@ async def show_my_bookings(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     )
                 ]
             )
+        # Самостоятельная отметка — только для занятия сегодня в окне [start-15мин, start+2ч]
+        if _can_self_checkin(b):
+            keyboard.append(
+                [
+                    InlineKeyboardButton(
+                        f"\u2705 Отметиться {time_str} {short_name}",
+                        callback_data=f"visit_self_{b['em_event_id']}",
+                    )
+                ]
+            )
 
     if cancel_cart:
         keyboard.append(
@@ -1961,6 +1993,33 @@ async def show_my_bookings(update: Update, context: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("\U0001f519 Назад", callback_data="my_subscription")]
     )
     await _safe_edit(query, "\n".join(lines), InlineKeyboardMarkup(keyboard))
+
+
+async def visit_self(update: Update, context: ContextTypes.DEFAULT_TYPE, em_event_id: int):
+    """Самостоятельная отметка посещения учеником (method='self')."""
+    query = update.callback_query
+    user = User.get_by_telegram_id(update.effective_user.id)
+    if not user:
+        await safe_answer(query, "Ошибка загрузки. Нажмите /start.", show_alert=True)
+        return
+
+    result = await mark_visit(
+        user["id"], em_event_id, marked_by=user["id"], method="self"
+    )
+    if result["status"] == "ok":
+        if result.get("hours_left_after") is not None:
+            text = f"\u2705 Отмечено. Осталось {result['hours_left_after']:g} ч."
+        else:
+            text = "\u2705 Отмечено. Нет активного абонемента — обратитесь к преподавателю."
+        await safe_answer(query, text, show_alert=True)
+    elif result["status"] == "already":
+        await safe_answer(query, "Вы уже отмечены на это занятие.", show_alert=True)
+    elif result["status"] == "need_booking":
+        await safe_answer(query, "Нет записи на это занятие.", show_alert=True)
+    else:
+        await safe_answer(query, result.get("message", "Ошибка"), show_alert=True)
+
+    await show_my_bookings(update, context)
 
 
 async def cart_cancel_add(
@@ -3189,6 +3248,13 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_my_bookings(update, context)
         return
 
+    # Самостоятельная отметка посещения
+    if data.startswith("visit_self_"):
+        eid = _extract_int(data, "visit_self_")
+        if eid is not None:
+            await visit_self(update, context, eid)
+            return
+
     if data == "cart_cancel_checkout":
         await cart_cancel_checkout(update, context)
         return
@@ -3749,11 +3815,35 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await show_teacher_class(update, context, eid)
             return
 
-    if data.startswith("teacher_mark_"):
-        bid = _extract_int(data, "teacher_mark_")
-        if bid is not None:
-            await handle_teacher_mark(update, context, bid)
+    # Отметка/снятие/постпеймент (формат: teacher_*_{event_id}_{user_id})
+    if data.startswith("teacher_unmark_confirm_"):
+        parsed = _extract_two_ints(data, "teacher_unmark_confirm_")
+        if parsed:
+            await teacher_unmark_confirm(update, context, parsed[0], parsed[1])
             return
+
+    if data.startswith("teacher_unmark_"):
+        parsed = _extract_two_ints(data, "teacher_unmark_")
+        if parsed:
+            await teacher_unmark(update, context, parsed[0], parsed[1])
+            return
+
+    if data.startswith("teacher_postpay_"):
+        parsed = _extract_two_ints(data, "teacher_postpay_")
+        if parsed:
+            await teacher_postpay(update, context, parsed[0], parsed[1])
+            return
+
+    if data.startswith("teacher_mark_"):
+        parsed = _extract_two_ints(data, "teacher_mark_")
+        if parsed:
+            await teacher_mark(update, context, parsed[0], parsed[1])
+            return
+        # Устаревший формат (только booking_id) — просим открыть список заново
+        await safe_answer(
+            query, "Устаревшая кнопка. Откройте список группы заново.", show_alert=True
+        )
+        return
 
     # --- Остальные пункты ---
     if data == "prices":

@@ -291,6 +291,9 @@ def main():
             CallbackQueryHandler(
                 teacher_sell_client_manage, pattern=r"^teacher_sell_manage_\d+$"
             ),
+            CallbackQueryHandler(
+                teacher_sell_client_manage, pattern=r"^teacher_sell_\d+$"
+            ),
         ],
         states={
             SELL_CLIENT: [
