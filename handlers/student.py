@@ -2873,13 +2873,43 @@ async def show_pilates_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ----------------------------------------------------------------------
 # /start
 # ----------------------------------------------------------------------
+async def _start_registration_flow(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Deep-link регистрация (reg_<source>): согласие → ФИО → телефон.
+    Мини-поток вне ConversationHandler (в него нельзя войти из /start-сообщения),
+    шаги ФИО/телефон переиспользуют book_full_name / book_phone.
+    """
+    context.user_data["booking_active"] = True
+    context.user_data["reg_flow"] = "consent"
+
+    text = (
+        "\u270d\ufe0f Регистрация в студии Soul\n\n"
+        "Перед регистрацией нам нужно ваше согласие на обработку "
+        "персональных данных:\n\n"
+        f"{CONSENT_TEXT}\n\n"
+        'Нажмите "\u2705 Согласен", чтобы продолжить, '
+        "или /cancel чтобы отменить."
+    )
+    keyboard = [
+        [InlineKeyboardButton("\u2705 Согласен", callback_data="consent_agree")],
+    ]
+    await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard))
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     /start — создаёт/возвращает пользователя и показывает меню
     в зависимости от статуса.
+
+    Deep-link: /start reg_<source> (например, reg_studio, reg_t5, reg_instagram) —
+    сохраняет источник в users.utm_source и сразу запускает регистрацию
+    (согласие → ФИО → телефон), минуя главное меню.
     """
     tg_user = update.effective_user
-    utm_source = context.args[0] if context.args else "direct"
+    raw_arg = context.args[0] if context.args else None
+    reg_source = None
+    if raw_arg and raw_arg.startswith("reg_"):
+        reg_source = raw_arg[4:]
 
     telegram_id = tg_user.id
     username = tg_user.username
@@ -2894,9 +2924,16 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # фиксируем факт и продлеваем expires_at абонемента
     check_and_complete_freeze(user["id"])
 
+    # Deep-link с источником: сохраняем utm_source и запускаем регистрацию
+    if reg_source:
+        User.set_utm_source(user["id"], reg_source)
+        logger.info("Пользователь %s пришёл по deep-link reg_%s", user["id"], reg_source)
+        await _start_registration_flow(update, context)
+        return
+
     # --- Приветствие ---
     welcome = f"\U0001f44b Привет, {tg_user.first_name}!"
-    if utm_source == "bachata":
+    if raw_arg == "bachata":
         welcome += "\n\nРады видеть вас на странице Бачаты! \U0001f483"
     else:
         welcome += "\n\nДобро пожаловать в нашу студию танцев и йоги! \U0001f9d8"
@@ -2935,6 +2972,19 @@ async def ask_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Если пользователь написал просто текст — тоже отвечаем через RAG."""
+    # Deep-link регистрация (reg_): мини-диалог согласие → ФИО → телефон.
+    # Шаги ФИО/телефон переиспользуют существующие book_full_name / book_phone.
+    reg_flow = context.user_data.get("reg_flow")
+    if reg_flow == "full_name":
+        await book_full_name(update, context)
+        context.user_data["reg_flow"] = "phone"
+        return
+    if reg_flow == "phone":
+        await book_phone(update, context)
+        context.user_data.pop("reg_flow", None)
+        context.user_data["booking_active"] = False
+        return
+
     # Игнорируем сообщения внутри диалога записи (их ловит ConversationHandler)
     if context.user_data.get("booking_active"):
         return
@@ -2953,6 +3003,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Отменяет диалог и возвращает информационное меню."""
     context.user_data["booking_active"] = False
+    context.user_data.pop("reg_flow", None)
     await show_info_menu(
         update, context, text="\u274c Регистрация отменена. Возвращаюсь в меню."
     )
@@ -3104,6 +3155,15 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 user["id"],
                 CONSENT_TEXT_VERSION,
             )
+            # Deep-link регистрация (reg_): продолжаем поток — запрашиваем ФИО
+            if context.user_data.get("reg_flow") == "consent":
+                context.user_data["reg_flow"] = "full_name"
+                await query.edit_message_text(
+                    "\u2705 Спасибо! Согласие зафиксировано.\n\n"
+                    "Шаг 1 из 2. Как вас зовут? (напишите имя и фамилию)\n\n"
+                    "Или нажмите /cancel чтобы отменить регистрацию."
+                )
+                return
             await show_menu_by_role(
                 update,
                 context,

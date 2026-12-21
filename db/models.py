@@ -210,6 +210,21 @@ class User(BaseModel):
                 return cur.rowcount > 0
 
     @classmethod
+    def set_utm_source(cls, user_id: int, source: str) -> bool:
+        """
+        Сохранить источник перехода (utm_source).
+        First-touch: не перезаписывает уже заданный источник.
+        """
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE users SET utm_source = COALESCE(utm_source, %s) WHERE id = %s",
+                    (source, user_id),
+                )
+                conn.commit()
+                return cur.rowcount > 0
+
+    @classmethod
     def set_status(cls, user_id: int, status: str) -> bool:
         """Обновить статус (new, active, expired, archived, inactive)."""
         with get_connection() as conn:

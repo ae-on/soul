@@ -280,6 +280,11 @@ async def show_admin_user_card(
     # Информация об активном абонементе
     sub_line = format_client_card_info(user_id)
 
+    # Источник перехода (utm_source) — если колонка есть и заполнена
+    utm_line = ""
+    if u.get("utm_source"):
+        utm_line = f"Источник: {u['utm_source']}\n"
+
     text = (
         f"\U0001f464 {u['full_name'] or '—'}\n"
         f"ID в БД: {u['id']}\n"
@@ -291,7 +296,7 @@ async def show_admin_user_card(
         f"Роли: {roles_str}\n"
         f"Согласие на ПДн: {consent}\n"
         f"Зарегистрирован: {reg_date}\n"
-        f"{sub_line}"
+        f"{utm_line}{sub_line}"
     )
 
     viewer_roles = UserRole.get_active_roles(admin["id"])
@@ -843,6 +848,11 @@ async def show_admin_user_manage(
     roles = UserRole.get_active_roles(user_id)
     roles_str = ", ".join(roles) if roles else "—"
 
+    # Источник перехода (utm_source) — если колонка есть и заполнена
+    utm_line = ""
+    if u.get("utm_source"):
+        utm_line = f"Источник: {u['utm_source']}\n"
+
     text = (
         f"\U0001f464 {u['full_name'] or '—'}\n"
         f"ID в БД: {u['id']}\n"
@@ -852,7 +862,7 @@ async def show_admin_user_manage(
         f"Email: {u.get('email') or '—'}\n"
         f"Статус: {u['status']}\n"
         f"Роли: {roles_str}\n"
-        f"{format_client_card_info(user_id)}"
+        f"{utm_line}{format_client_card_info(user_id)}"
     )
 
     keyboard = [

@@ -357,6 +357,10 @@ def main():
 
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("ask", ask_handler))
+    # Глобальный /cancel: нужен для deep-link регистрации (reg_*),
+    # которая идёт вне ConversationHandler. Внутри диалогов его
+    # перехватывают fallback'и ConversationHandler'ов (зарегистрированы раньше).
+    application.add_handler(CommandHandler("cancel", cancel))
     application.add_handler(book_conv)
     application.add_handler(profile_conv)
     application.add_handler(admin_sub_expires_conv)
